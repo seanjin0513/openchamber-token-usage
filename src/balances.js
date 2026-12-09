@@ -74,6 +74,20 @@ function readProviders(directory) {
         if (typeof value === 'string') headers[name] = resolveValue(value, configDirectory);
       }
       next.headers = headers;
+      const models = { ...previous.models };
+      for (const [modelID, model] of Object.entries(raw.models || {})) {
+        const cost = model && typeof model === 'object' ? model.cost : null;
+        if (!cost || typeof cost !== 'object') continue;
+        const cacheRead = cost.cache?.read ?? cost.cacheRead ?? cost.cache_read;
+        const cacheWrite = cost.cache?.write ?? cost.cacheWrite ?? cost.cache_write;
+        models[modelID] = {
+          input: balanceNumber(cost.input) ?? 0,
+          output: balanceNumber(cost.output) ?? 0,
+          cacheRead: balanceNumber(cacheRead) ?? 0,
+          cacheWrite: balanceNumber(cacheWrite) ?? 0,
+        };
+      }
+      next.models = models;
       providers[id] = next;
     }
   }
@@ -188,6 +202,8 @@ async function queryBalance(provider) {
       const total = balanceNumber(subscription?.hard_limit_usd);
       const used = balanceNumber(usage?.total_usage);
       if (total === null || used === null) return null;
+      // One-API/New-API relays report a huge quota as an "unlimited" sentinel.
+      if (total >= 1e7) return null;
       if (token?.code === true && token.data?.unlimited_quota === true && !token.data.user_quota) return null;
       const displayType = status?.data?.quota_display_type;
       const currency = displayType === 'TOKENS' ? 'tokens' : displayType === 'CNY' ? 'CNY' :
@@ -205,6 +221,14 @@ async function queryBalance(provider) {
       const data = await get(`${prefix}/user/info`);
       const amount = balanceNumber(data?.data?.totalBalance);
       return amount === null ? null : { amount, currency: 'CNY' };
+    })(),
+    (async () => {
+      // Sub2API gateways (e.g. Hualong) expose the key's wallet through /usage.
+      const data = await get(`${prefix}/usage`);
+      const amount = balanceNumber(data?.balance ?? data?.remaining);
+      if (amount === null) return null;
+      const unit = typeof data?.unit === 'string' && data.unit.trim() ? data.unit.trim().toUpperCase() : 'USD';
+      return { amount, currency: unit };
     })(),
   ]));
   return results.find((result) => result && Number.isFinite(result.amount)) || null;

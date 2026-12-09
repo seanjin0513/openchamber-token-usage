@@ -1820,6 +1820,8 @@ ${GUEST_UI_LOOK_CSS}`;
       modelsTitle: "\u6309\u6A21\u578B",
       modelsEmpty: "\u8FD8\u6CA1\u6709\u53EF\u7EDF\u8BA1\u7684\u8C03\u7528",
       unpriced: "\u672A\u5B9A\u4EF7",
+      fromProvider: "\u6765\u81EA\u63D0\u4F9B\u5546",
+      providerHint: "\u57FA\u7840\u4EF7\u8BFB\u53D6\u81EA\u63D0\u4F9B\u5546\u914D\u7F6E\uFF1B\u4FEE\u6539\u57FA\u7840\u4EF7\u540E\u6309\u624B\u52A8\u4EF7\uFF0C\u8C37\u4EF7\u4ECD\u5355\u72EC\u8BBE\u7F6E\u3002",
       unpricedHint: "\u4EE5\u4E0B\u6A21\u578B\u8FD8\u6CA1\u6709\u4EF7\u683C\uFF0C\u8D39\u7528\u6309 0 \u8BA1\u7B97\u3002",
       priceTitle: "\u4EF7\u683C\u8BBE\u7F6E",
       currency: "\u8D27\u5E01",
@@ -1905,6 +1907,8 @@ ${GUEST_UI_LOOK_CSS}`;
       modelsTitle: "By model",
       modelsEmpty: "No calls recorded yet",
       unpriced: "Unpriced",
+      fromProvider: "From provider",
+      providerHint: "Base prices come from the provider config; editing one switches to a manual price. Off-peak prices stay separate.",
       unpricedHint: "These models have no price yet; their cost counts as 0.",
       priceTitle: "Pricing",
       currency: "Currency",
@@ -2238,6 +2242,7 @@ ${error.tried.join("\n")}`;
       cacheRead: sanitizeNumber(raw.cacheRead),
       cacheWrite: sanitizeNumber(raw.cacheWrite)
     };
+    if (raw.source === "provider") rule.source = "provider";
     if (raw.long && typeof raw.long === "object") {
       rule.long = {
         over: sanitizeNumber(raw.long.over),
@@ -2476,6 +2481,7 @@ ${error.tried.join("\n")}`;
         state.data = null;
       } else {
         state.data = data;
+        syncProviderRules();
         for (const [provider, balance] of Object.entries(data.providerBalances || {})) {
           state.providerBalances[provider] = balance;
         }
@@ -2915,20 +2921,65 @@ ${error.tried.join("\n")}`;
     if (fallback) return { rule: fallback, exact: false };
     return { rule: null, exact: false };
   }
+  function providerPrice(key) {
+    const models = state.data?.providerModels;
+    const prices = models && typeof models === "object" ? models[key] : null;
+    if (!prices || typeof prices !== "object") return null;
+    return {
+      input: sanitizeNumber(prices.input),
+      output: sanitizeNumber(prices.output),
+      cacheRead: sanitizeNumber(prices.cacheRead),
+      cacheWrite: sanitizeNumber(prices.cacheWrite)
+    };
+  }
+  var PRICE_FIELDS = ["input", "output", "cacheRead", "cacheWrite"];
+  function syncProviderRules() {
+    const models = state.data?.providerModels;
+    if (!models || typeof models !== "object") return;
+    let changed = false;
+    for (const rule of state.settings.rules) {
+      if (rule.key === "*") continue;
+      const prices = models[rule.key];
+      if (!prices || typeof prices !== "object") continue;
+      const next = {
+        input: sanitizeNumber(prices.input),
+        output: sanitizeNumber(prices.output),
+        cacheRead: sanitizeNumber(prices.cacheRead),
+        cacheWrite: sanitizeNumber(prices.cacheWrite)
+      };
+      if (rule.source !== "provider" && !PRICE_FIELDS.every((field2) => rule[field2] === next[field2])) {
+        continue;
+      }
+      if (rule.source !== "provider") {
+        rule.source = "provider";
+        changed = true;
+      }
+      for (const field2 of PRICE_FIELDS) {
+        if (rule[field2] !== next[field2]) {
+          rule[field2] = next[field2];
+          changed = true;
+        }
+      }
+    }
+    if (changed) persistSettings();
+  }
   function ruleEntries() {
     const observed = state.data?.models || [];
     const seen = new Set(observed.map((model) => model.key));
     const entries = [];
     const defaultRule = state.settings.rules.find((rule) => rule.key === "*");
-    if (defaultRule) entries.push({ key: "*", rule: defaultRule, usage: null, exact: true });
+    if (defaultRule) entries.push({ key: "*", rule: defaultRule, usage: null, exact: true, provider: null });
     for (const model of observed) {
       const match = matchRuleFor(model.key, state.settings.rules);
+      const provider = providerPrice(model.key);
+      const providerWins = !match.exact && provider && (!match.rule || match.rule.key === "*");
       entries.push({
         key: model.key,
         rule: match.exact ? match.rule : null,
-        fallback: match.exact ? null : match.rule,
+        fallback: match.exact || providerWins ? null : match.rule,
         usage: model,
-        exact: match.exact
+        exact: match.exact,
+        provider: providerWins ? provider : null
       });
     }
     for (const rule of state.settings.rules) {
@@ -2979,12 +3030,17 @@ ${error.tried.join("\n")}`;
       meta.textContent = `${formatTokens(usage.tokens?.total || 0)} \xB7 ${money(usage.cost || 0)}`;
     } else if (entry.rule) {
       meta.textContent = priceSummary(entry.rule);
+    } else if (entry.provider) {
+      meta.textContent = priceSummary(entry.provider);
     } else if (!entry.fallback) {
       meta.textContent = t().noRule;
     }
     head.append(meta);
     const badge = el2("div", "rule-badge");
-    if (!entry.rule && !entry.fallback) {
+    if (!entry.rule && !entry.fallback && entry.provider) {
+      badge.textContent = t().fromProvider;
+      badge.classList.add("soft");
+    } else if (!entry.rule && !entry.fallback) {
       badge.textContent = t().unpriced;
       badge.classList.add("warn");
     } else if (!entry.exact && entry.fallback) {
@@ -3015,6 +3071,17 @@ ${error.tried.join("\n")}`;
       details.append(buildRuleBody(entry.rule));
     } else {
       const body = el2("div", "rule-body");
+      if (entry.provider) {
+        body.append(el2("p", "hint", t().providerHint));
+        const grid = el2("div", "grid");
+        grid.append(
+          readOnlyPrice(entry.provider.input, t().priceInput),
+          readOnlyPrice(entry.provider.output, t().priceOutput),
+          readOnlyPrice(entry.provider.cacheRead, t().priceCacheRead),
+          readOnlyPrice(entry.provider.cacheWrite, t().priceCacheWrite)
+        );
+        body.append(grid, el2("div", "unit-hint", t().unit));
+      }
       const button2 = el2("button", "ghost small", t().single);
       button2.type = "button";
       button2.addEventListener("click", () => addRule(entry.key, true));
@@ -3033,6 +3100,7 @@ ${error.tried.join("\n")}`;
       priceField(rule, "cacheWrite", t().priceCacheWrite)
     );
     body.append(grid, el2("div", "unit-hint", t().unit));
+    if (rule.source === "provider") body.append(el2("p", "hint", t().providerHint));
     const longToggle = checkboxRow(t().longContext, Boolean(rule.long));
     body.append(longToggle.row);
     if (rule.long) {
@@ -3180,6 +3248,16 @@ ${error.tried.join("\n")}`;
   function roundPrice(value) {
     return Math.round(value * 1e4) / 1e4;
   }
+  function readOnlyPrice(value, label) {
+    const wrap = el2("label", "field");
+    wrap.append(el2("span", "", label));
+    const input = el2("input");
+    input.type = "number";
+    input.disabled = true;
+    input.value = String(value ?? 0);
+    wrap.append(input);
+    return wrap;
+  }
   function priceField(target, field2, label) {
     const wrap = el2("label", "field");
     wrap.append(el2("span", "", label));
@@ -3191,6 +3269,7 @@ ${error.tried.join("\n")}`;
     input.value = target[field2] === 0 ? "0" : String(target[field2] ?? 0);
     input.addEventListener("input", () => {
       target[field2] = sanitizeNumber(input.value);
+      if (target.source === "provider") delete target.source;
       scheduleSave();
       scheduleRefresh();
     });
@@ -3221,14 +3300,16 @@ ${error.tried.join("\n")}`;
       }
       return;
     }
+    const provider = providerPrice(key);
     const fallback = matchRuleFor(key, state.settings.rules).rule;
     const rule = {
       key,
-      input: fallback?.input ?? 0,
-      output: fallback?.output ?? 0,
-      cacheRead: fallback?.cacheRead ?? 0,
-      cacheWrite: fallback?.cacheWrite ?? 0
+      input: provider?.input ?? fallback?.input ?? 0,
+      output: provider?.output ?? fallback?.output ?? 0,
+      cacheRead: provider?.cacheRead ?? fallback?.cacheRead ?? 0,
+      cacheWrite: provider?.cacheWrite ?? fallback?.cacheWrite ?? 0
     };
+    if (provider) rule.source = "provider";
     state.settings.rules.push(rule);
     state.openRules.add(key);
     persistNow();

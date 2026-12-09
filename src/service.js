@@ -322,6 +322,7 @@ function sanitizeRules(input) {
     const prices = sanitizePrice(raw);
     if (!prices) continue;
     const rule = { key, ...prices };
+    if (raw.source === 'provider') rule.source = 'provider';
     if (raw.long && typeof raw.long === 'object') {
       const tier = sanitizeTier(raw.long);
       if (tier && tier.over > 0) rule.long = tier;
@@ -360,9 +361,27 @@ function ruleFor(index, providerID, modelID) {
     index.get(`${providerID}/${modelID}`) ||
     index.get(modelID) ||
     index.get(`${providerID}/*`) ||
-    index.get('*') ||
     null
   );
+}
+
+function effectiveRule(index, providerModels, providerID, modelID) {
+  const manual = ruleFor(index, providerID, modelID);
+  const base = providerModels ? providerModels[`${providerID}/${modelID}`] : null;
+  if (manual) {
+    if (manual.source !== 'provider' || !base) return manual;
+    // A provider-sourced tier keeps its base price in sync with the provider
+    // configuration while its own off-peak / long-context tiers stay manual.
+    return {
+      ...manual,
+      input: base.input,
+      output: base.output,
+      cacheRead: base.cacheRead,
+      cacheWrite: base.cacheWrite,
+    };
+  }
+  if (base) return { key: `${providerID}/${modelID}`, ...base, source: 'provider' };
+  return index.get('*') || null;
 }
 
 function isWeekend(dayKey) {
@@ -482,7 +501,7 @@ function sessionFamily(sessions, sessionId) {
   return ids;
 }
 
-function buildStats({ records, sessions, now, timeZone, sessionId, rules, resetAt, dbInfo }) {
+function buildStats({ records, sessions, now, timeZone, sessionId, rules, resetAt, dbInfo, providerModels }) {
   const local = makeLocalParts(timeZone);
   const today = local(now).day;
   const weekStart = addDays(today, -6);
@@ -503,7 +522,7 @@ function buildStats({ records, sessions, now, timeZone, sessionId, rules, resetA
   const lifetimeProviders = new Map();
   for (const record of records) {
     const localTime = local(record.ts);
-    const rule = ruleFor(index, record.providerID, record.modelID);
+    const rule = effectiveRule(index, providerModels, record.providerID, record.modelID);
     const cost = rule ? costOf(record, rule, localTime) : 0;
     const tokenTotal =
       record.input + record.output + record.reasoning + record.cacheRead + record.cacheWrite;
@@ -661,6 +680,16 @@ const server = http.createServer(async (req, res) => {
       const rules = sanitizeRules(payload.prices);
       const resetAt = Number(payload.resetAt) > 0 ? Number(payload.resetAt) : 0;
 
+      const directory =
+        (loaded.sessions.find((item) => item.id === sessionId)?.directory) || payload.directory;
+      const providers = readProviders(typeof directory === 'string' ? directory : '');
+      const providerModels = Object.create(null);
+      for (const [id, provider] of Object.entries(providers)) {
+        for (const [modelID, prices] of Object.entries(provider.models || {})) {
+          providerModels[`${id}/${modelID}`] = prices;
+        }
+      }
+
       const stats = buildStats({
         records: loaded.records,
         sessions: loaded.sessions,
@@ -670,10 +699,9 @@ const server = http.createServer(async (req, res) => {
         rules,
         resetAt,
         dbInfo: { path: found.path, readAt: loaded.readAt },
+        providerModels,
       });
 
-      const directory = stats.session.directory || payload.directory;
-      const providers = readProviders(typeof directory === 'string' ? directory : '');
       const providerIDs = stats.windows.session.models.map((model) => model.providerID);
       if (typeof payload.model === 'string' && payload.model.includes('/')) {
         providerIDs.push(payload.model.split('/')[0]);
@@ -697,6 +725,7 @@ const server = http.createServer(async (req, res) => {
         ok: true,
         ...stats,
         providerNames: Object.fromEntries(Object.entries(providers).filter(([, provider]) => provider.name).map(([id, provider]) => [id, provider.name])),
+        providerModels,
         providerBalances: balances,
       });
     }

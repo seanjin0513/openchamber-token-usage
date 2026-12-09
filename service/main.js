@@ -78,6 +78,20 @@ var require_balances = __commonJS({
             if (typeof value === "string") headers[name] = resolveValue(value, configDirectory);
           }
           next.headers = headers;
+          const models = { ...previous.models };
+          for (const [modelID, model] of Object.entries(raw.models || {})) {
+            const cost = model && typeof model === "object" ? model.cost : null;
+            if (!cost || typeof cost !== "object") continue;
+            const cacheRead = cost.cache?.read ?? cost.cacheRead ?? cost.cache_read;
+            const cacheWrite = cost.cache?.write ?? cost.cacheWrite ?? cost.cache_write;
+            models[modelID] = {
+              input: balanceNumber(cost.input) ?? 0,
+              output: balanceNumber(cost.output) ?? 0,
+              cacheRead: balanceNumber(cacheRead) ?? 0,
+              cacheWrite: balanceNumber(cacheWrite) ?? 0
+            };
+          }
+          next.models = models;
           providers[id] = next;
         }
       }
@@ -180,6 +194,7 @@ var require_balances = __commonJS({
           const total = balanceNumber(subscription?.hard_limit_usd);
           const used = balanceNumber(usage?.total_usage);
           if (total === null || used === null) return null;
+          if (total >= 1e7) return null;
           if (token?.code === true && token.data?.unlimited_quota === true && !token.data.user_quota) return null;
           const displayType = status?.data?.quota_display_type;
           const currency = displayType === "TOKENS" ? "tokens" : displayType === "CNY" ? "CNY" : displayType === "CUSTOM" ? status.data.custom_currency_symbol || "" : "USD";
@@ -194,6 +209,13 @@ var require_balances = __commonJS({
           const data = await get(`${prefix}/user/info`);
           const amount = balanceNumber(data?.data?.totalBalance);
           return amount === null ? null : { amount, currency: "CNY" };
+        })(),
+        (async () => {
+          const data = await get(`${prefix}/usage`);
+          const amount = balanceNumber(data?.balance ?? data?.remaining);
+          if (amount === null) return null;
+          const unit = typeof data?.unit === "string" && data.unit.trim() ? data.unit.trim().toUpperCase() : "USD";
+          return { amount, currency: unit };
         })()
       ]));
       return results.find((result) => result && Number.isFinite(result.amount)) || null;
@@ -506,6 +528,7 @@ function sanitizeRules(input) {
     const prices = sanitizePrice(raw);
     if (!prices) continue;
     const rule = { key, ...prices };
+    if (raw.source === "provider") rule.source = "provider";
     if (raw.long && typeof raw.long === "object") {
       const tier = sanitizeTier(raw.long);
       if (tier && tier.over > 0) rule.long = tier;
@@ -538,7 +561,23 @@ function ruleIndex(rules) {
   return map;
 }
 function ruleFor(index, providerID, modelID) {
-  return index.get(`${providerID}/${modelID}`) || index.get(modelID) || index.get(`${providerID}/*`) || index.get("*") || null;
+  return index.get(`${providerID}/${modelID}`) || index.get(modelID) || index.get(`${providerID}/*`) || null;
+}
+function effectiveRule(index, providerModels, providerID, modelID) {
+  const manual = ruleFor(index, providerID, modelID);
+  const base = providerModels ? providerModels[`${providerID}/${modelID}`] : null;
+  if (manual) {
+    if (manual.source !== "provider" || !base) return manual;
+    return {
+      ...manual,
+      input: base.input,
+      output: base.output,
+      cacheRead: base.cacheRead,
+      cacheWrite: base.cacheWrite
+    };
+  }
+  if (base) return { key: `${providerID}/${modelID}`, ...base, source: "provider" };
+  return index.get("*") || null;
 }
 function isWeekend(dayKey) {
   const [year, month, day] = dayKey.split("-").map(Number);
@@ -635,7 +674,7 @@ function sessionFamily(sessions, sessionId) {
   }
   return ids;
 }
-function buildStats({ records, sessions, now, timeZone, sessionId, rules, resetAt, dbInfo }) {
+function buildStats({ records, sessions, now, timeZone, sessionId, rules, resetAt, dbInfo, providerModels }) {
   const local = makeLocalParts(timeZone);
   const today = local(now).day;
   const weekStart = addDays(today, -6);
@@ -654,7 +693,7 @@ function buildStats({ records, sessions, now, timeZone, sessionId, rules, resetA
   const lifetimeProviders = /* @__PURE__ */ new Map();
   for (const record of records) {
     const localTime = local(record.ts);
-    const rule = ruleFor(index, record.providerID, record.modelID);
+    const rule = effectiveRule(index, providerModels, record.providerID, record.modelID);
     const cost = rule ? costOf(record, rule, localTime) : 0;
     const tokenTotal = record.input + record.output + record.reasoning + record.cacheRead + record.cacheWrite;
     lifetimeCost += cost;
@@ -784,6 +823,14 @@ var server = http.createServer(async (req, res) => {
       const sessionId = typeof payload.sessionId === "string" && payload.sessionId ? payload.sessionId : null;
       const rules = sanitizeRules(payload.prices);
       const resetAt = Number(payload.resetAt) > 0 ? Number(payload.resetAt) : 0;
+      const directory = loaded.sessions.find((item) => item.id === sessionId)?.directory || payload.directory;
+      const providers = readProviders(typeof directory === "string" ? directory : "");
+      const providerModels = /* @__PURE__ */ Object.create(null);
+      for (const [id, provider] of Object.entries(providers)) {
+        for (const [modelID, prices] of Object.entries(provider.models || {})) {
+          providerModels[`${id}/${modelID}`] = prices;
+        }
+      }
       const stats = buildStats({
         records: loaded.records,
         sessions: loaded.sessions,
@@ -792,10 +839,9 @@ var server = http.createServer(async (req, res) => {
         sessionId,
         rules,
         resetAt,
-        dbInfo: { path: found.path, readAt: loaded.readAt }
+        dbInfo: { path: found.path, readAt: loaded.readAt },
+        providerModels
       });
-      const directory = stats.session.directory || payload.directory;
-      const providers = readProviders(typeof directory === "string" ? directory : "");
       const providerIDs = stats.windows.session.models.map((model) => model.providerID);
       if (typeof payload.model === "string" && payload.model.includes("/")) {
         providerIDs.push(payload.model.split("/")[0]);
@@ -817,6 +863,7 @@ var server = http.createServer(async (req, res) => {
         ok: true,
         ...stats,
         providerNames: Object.fromEntries(Object.entries(providers).filter(([, provider]) => provider.name).map(([id, provider]) => [id, provider.name])),
+        providerModels,
         providerBalances: balances
       });
     }
