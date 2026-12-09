@@ -1798,6 +1798,10 @@ ${GUEST_UI_LOOK_CSS}`;
       balance: "\u4F59\u989D",
       balanceEmpty: "\u5F53\u524D\u4F1A\u8BDD\u6682\u65E0\u63D0\u4F9B\u5546",
       balanceProviders: "\u5404\u63D0\u4F9B\u5546\u4F59\u989D",
+      balanceAuto: "\u63A5\u53E3\u67E5\u8BE2",
+      balanceStale: "\u4E0A\u6B21\u67E5\u8BE2\u7ED3\u679C",
+      balanceManual: "\u624B\u52A8\u4F30\u7B97",
+      balanceManualEmpty: "\u53EF\u624B\u52A8\u586B\u5199",
       genericProvider: "\u901A\u7528",
       edit: "\u7F16\u8F91",
       save: "\u4FDD\u5B58",
@@ -1879,6 +1883,10 @@ ${GUEST_UI_LOOK_CSS}`;
       balance: "Balance",
       balanceEmpty: "No provider in this session",
       balanceProviders: "Provider balances",
+      balanceAuto: "From provider",
+      balanceStale: "Last successful result",
+      balanceManual: "Manual estimate",
+      balanceManualEmpty: "Set manually",
       genericProvider: "General",
       edit: "Edit",
       save: "Save",
@@ -1964,22 +1972,22 @@ ${GUEST_UI_LOOK_CSS}`;
   </header>
 
   <div class="tabs" role="tablist">
-    <button class="tab" id="tab-overview" data-tab="overview" type="button" role="tab" data-copy="tabOverview"></button>
-    <button class="tab" id="tab-prices" data-tab="prices" type="button" role="tab" data-copy="tabPrices"></button>
+    <button class="tab" id="tab-overview" data-tab="overview" type="button" role="tab" aria-controls="view-overview" aria-selected="true" data-copy="tabOverview"></button>
+    <button class="tab" id="tab-prices" data-tab="prices" type="button" role="tab" aria-controls="view-prices" aria-selected="false" tabindex="-1" data-copy="tabPrices"></button>
   </div>
 
-  <div class="notice" id="notice" hidden>
+  <div class="notice" id="notice" role="status" hidden>
     <div class="notice-title" id="notice-title"></div>
     <div class="notice-body" id="notice-body"></div>
   </div>
 
-  <section id="view-overview">
+  <section id="view-overview" role="tabpanel" aria-labelledby="tab-overview" tabindex="0">
     <div class="card balance" id="balance-card">
       <div class="balance-line">
         <span class="balance-word" data-copy="balance"></span>
-        <div class="balance-list" id="balance-list"></div>
         <button class="ghost small" id="balance-edit" type="button"></button>
       </div>
+      <div class="balance-list" id="balance-list"></div>
       <form class="balance-form" id="balance-form" hidden>
         <div class="balance-fields" id="balance-fields"></div>
         <div class="balance-actions">
@@ -2001,7 +2009,7 @@ ${GUEST_UI_LOOK_CSS}`;
     </div>
 
     <div class="card models-card" id="models-card">
-      <button class="section-head section-toggle" id="models-toggle" type="button" aria-expanded="true">
+      <button class="section-head section-toggle" id="models-toggle" type="button" aria-expanded="true" aria-controls="models">
         <span data-copy="modelsTitle"></span>
         <span class="hint" id="models-hint"></span>
         <span class="chev-wrap">${ICON_CHEVRON}</span>
@@ -2009,14 +2017,16 @@ ${GUEST_UI_LOOK_CSS}`;
       <div id="models"></div>
     </div>
 
-    <div class="card history-card">
-      <div class="section-head"><span data-copy="historyTitle"></span><span class="hint" id="history-hint"></span></div>
-      <div class="history-actions">
-        <button class="ghost small" id="clear-history" type="button" data-copy="clearHistory"></button>
-        <button class="ghost small" id="restore-history" type="button" data-copy="restoreHistory" hidden></button>
+    <details class="card history-card">
+      <summary class="section-head"><span data-copy="historyTitle"></span><span class="hint" id="history-hint"></span><span class="chev-wrap">${ICON_CHEVRON}</span></summary>
+      <div class="history-body">
+        <div class="history-actions">
+          <button class="ghost small" id="clear-history" type="button" data-copy="clearHistory"></button>
+          <button class="ghost small" id="restore-history" type="button" data-copy="restoreHistory" hidden></button>
+        </div>
+        <p class="hint" data-copy="historyHint"></p>
       </div>
-      <p class="hint" data-copy="historyHint"></p>
-    </div>
+    </details>
 
     <footer class="foot">
       <span id="updated"></span>
@@ -2024,7 +2034,7 @@ ${GUEST_UI_LOOK_CSS}`;
     </footer>
   </section>
 
-  <section id="view-prices" hidden>
+  <section id="view-prices" role="tabpanel" aria-labelledby="tab-prices" tabindex="0" hidden>
     <div class="card price-head">
       <label class="field">
         <span data-copy="currency"></span>
@@ -2068,7 +2078,9 @@ ${GUEST_UI_LOOK_CSS}`;
     mounted: false,
     tab: "overview",
     session: null,
+    directory: null,
     data: null,
+    providerBalances: {},
     error: null,
     loading: true,
     refreshing: false,
@@ -2099,9 +2111,9 @@ ${GUEST_UI_LOOK_CSS}`;
     if (text !== void 0 && text !== null) node.textContent = text;
     return node;
   }
-  function money(value) {
+  function money(value, currency = state.settings.currency) {
     const number = Number(value);
-    const symbol = CURRENCIES[state.settings.currency] || "";
+    const symbol = CURRENCIES[currency] || (currency === "tokens" ? "" : currency || "");
     if (!Number.isFinite(number)) return `${symbol}0.00`;
     const abs = Math.abs(number);
     let digits = 2;
@@ -2110,7 +2122,7 @@ ${GUEST_UI_LOOK_CSS}`;
     return `${symbol}${number.toLocaleString(state.lang === "zh" ? "zh-CN" : "en-US", {
       minimumFractionDigits: digits,
       maximumFractionDigits: digits
-    })}`;
+    })}${currency === "tokens" ? " tokens" : ""}`;
   }
   function moneyPlain(value) {
     const number = Number(value);
@@ -2330,6 +2342,13 @@ ${error.tried.join("\n")}`;
     refs.addDefault.addEventListener("click", () => addRule("*", true));
     refs.tabOverview.addEventListener("click", () => switchTab("overview"));
     refs.tabPrices.addEventListener("click", () => switchTab("prices"));
+    document.querySelector(".tabs").addEventListener("keydown", (event) => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      const tab = event.key === "Home" ? "overview" : event.key === "End" ? "prices" : state.tab === "overview" ? "prices" : "overview";
+      switchTab(tab);
+      (tab === "overview" ? refs.tabOverview : refs.tabPrices).focus();
+    });
     refs.balanceEdit.addEventListener("click", () => openBalance());
     refs.balanceForm.addEventListener("submit", (event) => {
       event.preventDefault();
@@ -2385,6 +2404,8 @@ ${error.tried.join("\n")}`;
     $("view-prices").hidden = overview;
     refs.tabOverview.setAttribute("aria-selected", overview ? "true" : "false");
     refs.tabPrices.setAttribute("aria-selected", overview ? "false" : "true");
+    refs.tabOverview.tabIndex = overview ? 0 : -1;
+    refs.tabPrices.tabIndex = overview ? -1 : 0;
     if (overview) renderStats();
     else renderPrices();
   }
@@ -2398,6 +2419,9 @@ ${error.tried.join("\n")}`;
     refs.refresh?.setAttribute("title", copy.refresh);
     refs.refresh?.setAttribute("aria-label", copy.refresh);
     refs.newModel?.setAttribute("placeholder", copy.addModelPlaceholder);
+    refs.newModel?.setAttribute("aria-label", copy.addModel);
+    refs.dbPath?.setAttribute("aria-label", copy.dbPath);
+    document.querySelector(".tabs")?.setAttribute("aria-label", copy.title);
     if (refs.currency) refs.currency.value = state.settings.currency;
     document.documentElement.lang = state.lang === "zh" ? "zh-CN" : "en";
   }
@@ -2416,6 +2440,8 @@ ${error.tried.join("\n")}`;
   }
   async function refresh({ quiet = false } = {}) {
     if (state.refreshing) return;
+    const requestedSession = state.session?.id ?? null;
+    const requestedModel = state.session?.model ?? null;
     state.refreshing = true;
     if (!quiet) state.loading = !state.data;
     refs.refresh?.classList.add("busy");
@@ -2423,6 +2449,9 @@ ${error.tried.join("\n")}`;
     try {
       const payload = {
         sessionId: state.session?.id ?? null,
+        model: state.session?.model || "",
+        directory: state.directory,
+        refreshBalances: !quiet,
         now: Date.now(),
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
         dbPath: state.settings.dbPath || "",
@@ -2436,6 +2465,7 @@ ${error.tried.join("\n")}`;
       });
       if (!response || response.status !== 200) throw new Error(`HTTP ${response?.status ?? "?"}`);
       const data = JSON.parse(response.body);
+      if ((state.session?.id ?? null) !== requestedSession || (state.session?.model ?? null) !== requestedModel) return;
       if (!data || data.ok !== true) {
         state.error = {
           code: data?.error || "ERROR",
@@ -2446,6 +2476,9 @@ ${error.tried.join("\n")}`;
         state.data = null;
       } else {
         state.data = data;
+        for (const [provider, balance] of Object.entries(data.providerBalances || {})) {
+          state.providerBalances[provider] = balance;
+        }
         state.error = null;
         state.updatedAt = Date.now();
       }
@@ -2466,6 +2499,9 @@ ${error.tried.join("\n")}`;
             refs.unpricedHint.textContent = `${t().unpricedHint} ${unpriced.map((item) => item.key).join("\u3001")}`;
           }
         }
+      }
+      if ((state.session?.id ?? null) !== requestedSession || (state.session?.model ?? null) !== requestedModel) {
+        void refresh({ quiet: true });
       }
     }
   }
@@ -2498,9 +2534,10 @@ ${error.tried.join("\n")}`;
     return String(provider || "").split(/[-_]/).filter(Boolean).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
   }
   function sessionProviders() {
-    const models = state.data?.windows?.session?.models;
-    if (!Array.isArray(models)) return [];
-    return [...new Set(models.map((model) => model.providerID).filter(Boolean))].sort(
+    const models = state.data?.windows?.session?.models || [];
+    const providers = models.map((model) => model.providerID).filter(Boolean);
+    if (state.session?.model?.includes("/")) providers.push(state.session.model.split("/")[0]);
+    return [...new Set(providers)].sort(
       (a, b) => a.localeCompare(b)
     );
   }
@@ -2537,17 +2574,29 @@ ${error.tried.join("\n")}`;
     const providers = sessionProviders();
     const balances = state.settings.balances || {};
     refs.balanceEdit.innerHTML = `${ICON_EDIT}<span>${t().edit}</span>`;
-    refs.balanceEdit.hidden = state.balanceEditing;
+    refs.balanceEdit.hidden = state.balanceEditing || !providers.some((provider) => !autoBalance(provider));
     refs.balanceForm.hidden = !state.balanceEditing;
     refs.balanceList.hidden = state.balanceEditing;
     refs.balanceList.innerHTML = "";
+    if (state.balanceEditing) syncBalanceFields();
     if (!providers.length) {
       refs.balanceList.append(el2("div", "balance-empty", t().balanceEmpty));
       return;
     }
     for (const provider of providers) {
       const row = el2("div", "balance-provider");
-      row.append(el2("span", "name", providerName(provider)));
+      const info = el2("div", "balance-provider-info");
+      info.append(el2("span", "name", providerName(provider)), balanceStatus(provider));
+      row.append(info);
+      const automatic = autoBalance(provider);
+      if (automatic) {
+        const values = automatic.balances || [automatic];
+        const text2 = el2("span", "value", values.map((item) => money(item.amount, item.currency)).join("\n"));
+        if (values.some((item) => item.amount < 0)) text2.classList.add("negative");
+        row.append(text2);
+        refs.balanceList.append(row);
+        continue;
+      }
       const balance = balances[provider];
       const baseline = state.settings.balanceBaselines?.[provider];
       const spentSince = Number.isFinite(baseline) ? Math.max(0, providerSpent(provider) - baseline) : 0;
@@ -2559,6 +2608,49 @@ ${error.tried.join("\n")}`;
       refs.balanceList.append(row);
     }
   }
+  function autoBalance(provider) {
+    const balance = state.providerBalances[provider];
+    return balance && ["ok", "stale"].includes(balance.status) && Number.isFinite(balance.amount) ? balance : null;
+  }
+  function balanceStatus(provider) {
+    const status = el2("span", "balance-status");
+    const automatic = autoBalance(provider);
+    if (automatic) {
+      status.dataset.status = automatic.status;
+      status.append(el2("span", "", automatic.status === "stale" ? t().balanceStale : t().balanceAuto));
+      if (automatic.updatedAt > 0) {
+        const time = el2("time", "", formatDateTime(automatic.updatedAt));
+        time.dateTime = new Date(automatic.updatedAt).toISOString();
+        status.append(time);
+      }
+    } else {
+      status.textContent = Number.isFinite(state.settings.balances?.[provider]) ? t().balanceManual : t().balanceManualEmpty;
+    }
+    return status;
+  }
+  function syncBalanceFields() {
+    let focusDisabled = false;
+    for (const input of refs.balanceFields.querySelectorAll("input[data-provider]")) {
+      const provider = input.dataset.provider;
+      const automatic = autoBalance(provider);
+      const row = input.closest(".balance-field");
+      row.querySelector(".balance-status").replaceWith(balanceStatus(provider));
+      const output = row.querySelector("output");
+      output.hidden = !automatic;
+      input.hidden = Boolean(automatic);
+      focusDisabled ||= Boolean(automatic) && document.activeElement === input;
+      if (!automatic && input.disabled) {
+        const value = state.settings.balances?.[provider];
+        input.value = Number.isFinite(value) ? String(value) : "";
+      }
+      input.disabled = Boolean(automatic);
+      if (automatic) {
+        output.textContent = (automatic.balances || [automatic]).map((item) => money(item.amount, item.currency)).join("\n");
+      }
+    }
+    refs.balanceSave.disabled = !refs.balanceFields.querySelector("input:not(:disabled)");
+    if (focusDisabled) (refs.balanceFields.querySelector("input:not(:disabled)") || $("balance-cancel")).focus();
+  }
   function renderBalanceFields() {
     if (!refs.balanceFields) return;
     const providers = sessionProviders();
@@ -2568,9 +2660,15 @@ ${error.tried.join("\n")}`;
       return;
     }
     for (const provider of providers) {
-      const row = el2("label", "balance-field");
-      row.append(el2("span", "name", providerName(provider)));
+      const row = el2("div", "balance-field");
+      const info = el2("div", "balance-provider-info");
+      const label = el2("label", "name", providerName(provider));
+      const fieldId = `balance-${refs.balanceFields.children.length}`;
+      label.htmlFor = fieldId;
+      info.append(label, balanceStatus(provider));
+      row.append(info);
       const input = el2("input");
+      input.id = fieldId;
       input.type = "number";
       input.min = "0";
       input.step = "0.01";
@@ -2579,10 +2677,13 @@ ${error.tried.join("\n")}`;
       input.placeholder = "0";
       const value = state.settings.balances?.[provider];
       input.value = Number.isFinite(value) ? String(value) : "";
-      row.append(input);
+      const output = el2("output", "balance-readonly");
+      output.setAttribute("aria-label", providerName(provider));
+      row.append(input, output);
       refs.balanceFields.append(row);
     }
-    refs.balanceFields.querySelector("input")?.focus();
+    syncBalanceFields();
+    refs.balanceFields.querySelector("input:not(:disabled)")?.focus();
   }
   function openBalance() {
     state.balanceEditing = true;
@@ -2592,13 +2693,14 @@ ${error.tried.join("\n")}`;
   function closeBalance() {
     state.balanceEditing = false;
     renderBalance();
+    (refs.balanceEdit.hidden ? refs.refresh : refs.balanceEdit).focus();
   }
   function saveBalance() {
     const next = { ...state.settings.balances || {} };
     const baselines = { ...state.settings.balanceBaselines || {} };
     for (const input of refs.balanceFields?.querySelectorAll("input[data-provider]") || []) {
       const provider = input.dataset.provider;
-      if (!provider) continue;
+      if (!provider || autoBalance(provider)) continue;
       const text = input.value.trim();
       if (text === "") {
         delete next[provider];
@@ -2616,11 +2718,12 @@ ${error.tried.join("\n")}`;
     state.settings.balances = next;
     state.settings.balanceBaselines = baselines;
     persistNow();
-    state.balanceEditing = false;
-    renderBalance();
+    closeBalance();
   }
   function renderStats() {
     if (!state.mounted) return;
+    refs.refresh.disabled = state.refreshing;
+    refs.refresh.setAttribute("aria-busy", String(state.refreshing));
     ensureBalanceBaselines();
     renderBalance();
     renderHistory();
@@ -3140,8 +3243,9 @@ ${error.tried.join("\n")}`;
     renderAll();
     host.onSession((session) => {
       const previous = state.session?.id ?? null;
+      const previousModel = state.session?.model ?? null;
       state.session = session;
-      if ((session?.id ?? null) !== previous) void refresh({ quiet: true });
+      if ((session?.id ?? null) !== previous || (session?.model ?? null) !== previousModel) void refresh({ quiet: true });
     });
     host.onSessionLifecycle((event) => {
       if (event?.phase === "completed" || event?.phase === "failure") {
@@ -3165,6 +3269,7 @@ ${error.tried.join("\n")}`;
     const lang = /^zh/i.test(ctx.locale || "") ? "zh" : "en";
     applyHostReady(ctx, document.documentElement);
     state.session = ctx.session || null;
+    state.directory = ctx.directory || null;
     if (!state.mounted) {
       state.mounted = true;
       state.lang = lang;

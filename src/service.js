@@ -14,6 +14,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { readProviders, providerBalances } = require('./balances');
 
 const PORT = Number(process.env.OPENCHAMBER_SERVICE_PORT);
 const TOKEN = process.env.OPENCHAMBER_SERVICE_TOKEN || '';
@@ -40,6 +41,9 @@ function dataDirs() {
     dirs.push(path.join(process.env.OPENCODE_DATA_DIR.trim(), 'opencode.db'));
     dirs.push(process.env.OPENCODE_DATA_DIR.trim());
   }
+  if (process.env.OPENCODE_DB && path.isAbsolute(process.env.OPENCODE_DB)) {
+    dirs.unshift(process.env.OPENCODE_DB);
+  }
   if (process.env.XDG_DATA_HOME && process.env.XDG_DATA_HOME.trim()) {
     dirs.push(path.join(process.env.XDG_DATA_HOME.trim(), 'opencode', 'opencode.db'));
   }
@@ -57,39 +61,6 @@ function dbCandidates(preferred) {
   }
   list.push(...dataDirs());
   return [...new Set(list)];
-}
-
-function readProviderNames() {
-  const names = {};
-  const home = os.homedir();
-  const candidates = [];
-  const configured = process.env.OPENCODE_CONFIG;
-  if (configured && configured.trim()) {
-    const value = configured.trim();
-    candidates.push(value);
-    candidates.push(path.join(value, 'opencode.json'));
-  }
-  if (process.env.XDG_CONFIG_HOME && process.env.XDG_CONFIG_HOME.trim()) {
-    candidates.push(path.join(process.env.XDG_CONFIG_HOME.trim(), 'opencode', 'opencode.json'));
-  }
-  candidates.push(path.join(home, '.config', 'opencode', 'opencode.json'));
-  candidates.push(path.join(home, '.config', 'opencode', 'opencode.jsonc'));
-  candidates.push(path.join(home, 'Library', 'Application Support', 'opencode', 'opencode.json'));
-
-  for (const candidate of candidates) {
-    try {
-      if (!fs.existsSync(candidate) || !fs.statSync(candidate).isFile()) continue;
-      const data = JSON.parse(fs.readFileSync(candidate, 'utf8'));
-      const providers = data?.providers || data?.provider || {};
-      for (const [id, value] of Object.entries(providers)) {
-        const name = typeof value?.name === 'string' ? value.name.trim() : '';
-        if (id && name) names[id] = name;
-      }
-    } catch {
-      // try the next config path
-    }
-  }
-  return names;
 }
 
 function findDatabase(preferred) {
@@ -701,7 +672,33 @@ const server = http.createServer(async (req, res) => {
         dbInfo: { path: found.path, readAt: loaded.readAt },
       });
 
-      return send(res, 200, { ok: true, ...stats, providerNames: readProviderNames() });
+      const directory = stats.session.directory || payload.directory;
+      const providers = readProviders(typeof directory === 'string' ? directory : '');
+      const providerIDs = stats.windows.session.models.map((model) => model.providerID);
+      if (typeof payload.model === 'string' && payload.model.includes('/')) {
+        providerIDs.push(payload.model.split('/')[0]);
+      }
+      let db = null;
+      let balances;
+      try {
+        db = new DatabaseSync(found.path, { readOnly: true });
+        balances = await providerBalances(providers, providerIDs, db, { force: payload.refreshBalances === true });
+      } catch {
+        balances = {};
+      } finally {
+        try {
+          db?.close();
+        } catch {
+          // Balance queries are optional and must not affect usage results.
+        }
+      }
+
+      return send(res, 200, {
+        ok: true,
+        ...stats,
+        providerNames: Object.fromEntries(Object.entries(providers).filter(([, provider]) => provider.name).map(([id, provider]) => [id, provider.name])),
+        providerBalances: balances,
+      });
     }
 
     return send(res, 404, { ok: false, error: 'not-found' });
