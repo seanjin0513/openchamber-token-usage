@@ -568,14 +568,18 @@ function effectiveRule(index, providerModels, providerID, modelID) {
   const manual = ruleFor(index, providerID, modelID);
   const base = providerModels ? providerModels[`${providerID}/${modelID}`] : null;
   if (manual) {
-    if (manual.source !== "provider" || !base) return manual;
-    return {
-      ...manual,
-      input: base.input,
-      output: base.output,
-      cacheRead: base.cacheRead,
-      cacheWrite: base.cacheWrite
-    };
+    const blank = !manual.input && !manual.output && !manual.cacheRead && !manual.cacheWrite;
+    if (manual.source === "provider" || blank) {
+      if (!base) return manual;
+      return {
+        ...manual,
+        input: base.input,
+        output: base.output,
+        cacheRead: base.cacheRead,
+        cacheWrite: base.cacheWrite
+      };
+    }
+    return manual;
   }
   if (base) return { key: `${providerID}/${modelID}`, ...base, source: "provider" };
   return index.get("*") || null;

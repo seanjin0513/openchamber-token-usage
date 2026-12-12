@@ -1517,7 +1517,10 @@ function syncProviderRules() {
     };
     // Existing manual prices that already match the provider become
     // provider-sourced, so the base follows the config while off-peak stays manual.
-    if (rule.source !== 'provider' && !PRICE_FIELDS.every((field) => rule[field] === next[field])) {
+    // An all-zero placeholder rule also adopts the provider price instead of
+    // hiding it behind a manual 0.
+    const blank = PRICE_FIELDS.every((field) => !Number(rule[field]));
+    if (rule.source !== 'provider' && !blank && !PRICE_FIELDS.every((field) => rule[field] === next[field])) {
       continue;
     }
     if (rule.source !== 'provider') {
@@ -1625,6 +1628,9 @@ function buildRuleCard(entry) {
   } else if (!entry.rule && !entry.fallback) {
     badge.textContent = t().unpriced;
     badge.classList.add('warn');
+  } else if (entry.rule?.source === 'provider') {
+    badge.textContent = t().fromProvider;
+    badge.classList.add('soft');
   } else if (!entry.exact && entry.fallback) {
     const full = `${t().following} ${entry.fallback.key === '*' ? t().defaultRule : entry.fallback.key}`;
     badge.textContent = `${t().useFallback} ${entry.fallback.key === '*' ? t().defaultShort : entry.fallback.key}`;

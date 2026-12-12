@@ -3149,7 +3149,8 @@ ${error.tried.join("\n")}`;
         cacheRead: sanitizeNumber(prices.cacheRead),
         cacheWrite: sanitizeNumber(prices.cacheWrite)
       };
-      if (rule.source !== "provider" && !PRICE_FIELDS.every((field2) => rule[field2] === next[field2])) {
+      const blank = PRICE_FIELDS.every((field2) => !Number(rule[field2]));
+      if (rule.source !== "provider" && !blank && !PRICE_FIELDS.every((field2) => rule[field2] === next[field2])) {
         continue;
       }
       if (rule.source !== "provider") {
@@ -3245,6 +3246,9 @@ ${error.tried.join("\n")}`;
     } else if (!entry.rule && !entry.fallback) {
       badge.textContent = t().unpriced;
       badge.classList.add("warn");
+    } else if (entry.rule?.source === "provider") {
+      badge.textContent = t().fromProvider;
+      badge.classList.add("soft");
     } else if (!entry.exact && entry.fallback) {
       const full = `${t().following} ${entry.fallback.key === "*" ? t().defaultRule : entry.fallback.key}`;
       badge.textContent = `${t().useFallback} ${entry.fallback.key === "*" ? t().defaultShort : entry.fallback.key}`;

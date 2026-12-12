@@ -369,16 +369,20 @@ function effectiveRule(index, providerModels, providerID, modelID) {
   const manual = ruleFor(index, providerID, modelID);
   const base = providerModels ? providerModels[`${providerID}/${modelID}`] : null;
   if (manual) {
-    if (manual.source !== 'provider' || !base) return manual;
-    // A provider-sourced tier keeps its base price in sync with the provider
-    // configuration while its own off-peak / long-context tiers stay manual.
-    return {
-      ...manual,
-      input: base.input,
-      output: base.output,
-      cacheRead: base.cacheRead,
-      cacheWrite: base.cacheWrite,
-    };
+    // A provider-sourced tier or an all-zero placeholder follows the provider
+    // base price while its own off-peak / long-context tiers stay manual.
+    const blank = !manual.input && !manual.output && !manual.cacheRead && !manual.cacheWrite;
+    if (manual.source === 'provider' || blank) {
+      if (!base) return manual;
+      return {
+        ...manual,
+        input: base.input,
+        output: base.output,
+        cacheRead: base.cacheRead,
+        cacheWrite: base.cacheWrite,
+      };
+    }
+    return manual;
   }
   if (base) return { key: `${providerID}/${modelID}`, ...base, source: 'provider' };
   return index.get('*') || null;
