@@ -41,6 +41,20 @@ npm run build   # 生成 panel/main.js 与 service/main.js
 
 **余额**：显示当前会话涉及的提供商。自定义提供商配置了 `baseURL` 且接口支持余额查询时，自动显示查询结果并锁定编辑，余额按接口返回的单位显示。支持 OpenAI 兼容的 `dashboard/billing/subscription` 和 `dashboard/billing/usage`、DeepSeek 的 `user/balance`、SiliconFlow 的 `user/info` 格式。服务使用 OpenCode 的活动 API Key、配置中的 API Key 或环境变量，最多每分钟自动查询一次，点击刷新会立即重新查询。查询暂时失败时显示本次服务运行期间上次成功的结果。无限令牌额度且接口没有返回账户余额时，可以手动填写。
 
+New-API 月度套餐（令牌是无限额度、余额记在账户上）可在提供商配置里额外填写访问令牌和用户 ID，插件会调用 `/api/user/self` 读取账户余额，并按站点设置换算成人民币或美元：
+
+```jsonc
+"cnit": {
+  "settings": {
+    "baseURL": "https://cnitapi.cloudnineinfo.com/v1",
+    "accessToken": "{file:~/.config/opencode/cnit-access-token}",
+    "userId": 349
+  }
+}
+```
+
+`accessToken` 在站点的「个人设置 → 访问令牌」生成；`userId` 是登录后的数字用户 ID（浏览器控制台执行 `localStorage.getItem('uid')` 可查看）。访问令牌只用于读取余额，不参与模型请求。
+
 点余额卡片里的「编辑」可填写未自动查询到的余额，留空表示未设置。保存时记录当前消费作为扣减起点，后续新增费用从手动余额中扣除。提供商名称从 OpenCode 配置读取，缺失时把 id 格式化成可读名称。
 
 **提供商**：列出 OpenCode 配置里和数据库中出现过的全部提供商，逐个查询余额，不限于当前会话。卡片显示接口地址、模型数量、余额查询状态和该提供商的历史累计 token 与费用。查询失败的提供商不会影响其他提供商；点「刷新余额」可立即重新查询。

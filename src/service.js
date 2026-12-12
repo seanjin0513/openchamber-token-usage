@@ -790,7 +790,7 @@ const server = http.createServer(async (req, res) => {
           const provider = providers[item.id] || {};
           const apiKey = provider.apiKey || readApiKey(item.id, db) ||
             (provider.env || []).map((name) => process.env[name]).find(Boolean) || '';
-          item.hasKey = Boolean(apiKey);
+          item.hasKey = Boolean(apiKey || provider.accessToken);
         }
         balances = await providerBalances(providers, list.map((item) => item.id), db, {
           force: payload.refreshBalances === true,

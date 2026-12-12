@@ -117,3 +117,43 @@ test('reads model costs from provider configuration', (t) => {
   assert.deepEqual(providers.example.models.free, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
   assert.equal(providers.example.models.missing, undefined);
 });
+
+test('reads a monthly account balance through a New-API user access token', async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'token-access-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const server = http.createServer((req, res) => {
+    res.setHeader('content-type', 'application/json');
+    if (req.url === '/api/status') {
+      return res.end(JSON.stringify({
+        data: { quota_display_type: 'CNY', quota_per_unit: 500000, price: 7.3 },
+      }));
+    }
+    if (req.url === '/api/user/self') {
+      if (req.headers.authorization !== 'Bearer test-access' || req.headers['new-api-user'] !== '42') {
+        res.statusCode = 401;
+        return res.end('{}');
+      }
+      return res.end(JSON.stringify({ success: true, data: { quota: 13698630, used_quota: 1 } }));
+    }
+    res.statusCode = 404;
+    return res.end('{}');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const baseURL = `http://127.0.0.1:${server.address().port}/v1`;
+  fs.writeFileSync(
+    path.join(directory, 'opencode.json'),
+    JSON.stringify({
+      providers: {
+        cnit: { name: 'CNIT', settings: { baseURL, accessToken: 'test-access', userId: 42 } },
+      },
+    }),
+  );
+  const providers = readProviders(directory);
+  assert.equal(providers.cnit.accessToken, 'test-access');
+  assert.equal(providers.cnit.userId, '42');
+  const result = await providerBalances(providers, ['cnit'], null);
+  assert.equal(result.cnit.status, 'ok');
+  assert.equal(result.cnit.currency, 'CNY');
+  assert.ok(Math.abs(result.cnit.amount - 200) < 0.001);
+});

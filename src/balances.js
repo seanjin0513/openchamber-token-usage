@@ -65,8 +65,13 @@ function readProviders(directory) {
       const settings = { ...raw.options, ...raw.settings };
       const next = { ...previous };
       if (typeof raw.name === 'string') next.name = raw.name.trim();
-      for (const field of ['baseURL', 'apiKey']) {
+      for (const field of ['baseURL', 'apiKey', 'accessToken']) {
         if (typeof settings[field] === 'string') next[field] = resolveValue(settings[field], configDirectory);
+      }
+      const userId = settings.userId ?? raw.userId;
+      if (typeof userId === 'number' && Number.isFinite(userId)) next.userId = String(userId);
+      else if (typeof userId === 'string' && userId.trim()) {
+        next.userId = resolveValue(userId.trim(), configDirectory);
       }
       if (Array.isArray(raw.env)) next.env = raw.env.filter((name) => typeof name === 'string');
       const headers = { ...previous.headers };
@@ -166,6 +171,24 @@ async function requestJson(url, headers, signal) {
   }
 }
 
+function quotaToAmount(quota, status) {
+  const perUnit = balanceNumber(status?.quota_per_unit) || 500000;
+  const displayType = status?.quota_display_type;
+  if (displayType === 'TOKENS') return { amount: quota, currency: 'tokens' };
+  if (displayType === 'CNY') {
+    const price = balanceNumber(status?.price) ?? 1;
+    return { amount: (quota / perUnit) * price, currency: 'CNY' };
+  }
+  if (displayType === 'CUSTOM') {
+    const rate = balanceNumber(status?.custom_currency_exchange_rate) ?? 1;
+    const symbol = typeof status?.custom_currency_symbol === 'string' && status.custom_currency_symbol.trim()
+      ? status.custom_currency_symbol.trim()
+      : 'CUSTOM';
+    return { amount: (quota / perUnit) * rate, currency: symbol };
+  }
+  return { amount: quota / perUnit, currency: 'USD' };
+}
+
 async function queryBalance(provider) {
   let base;
   try {
@@ -177,7 +200,8 @@ async function queryBalance(provider) {
   const headers = new Headers(provider.headers);
   headers.set('accept', 'application/json');
   if (!headers.has('authorization') && provider.apiKey) headers.set('authorization', `Bearer ${provider.apiKey}`);
-  if (!headers.has('authorization') && !headers.has('x-api-key')) return null;
+  const hasApiKey = headers.has('authorization') || headers.has('x-api-key');
+  if (!hasApiKey && !provider.accessToken) return null;
 
   base.search = '';
   base.hash = '';
@@ -192,46 +216,63 @@ async function queryBalance(provider) {
   };
 
   // Probe the supported protocols together within one shared timeout.
-  const results = await Promise.all(prefixes.flatMap((prefix) => [
+  const results = await Promise.all([
     (async () => {
-      const [subscription, usage, status, token] = await Promise.all([
-        get(`${prefix}/dashboard/billing/subscription`),
-        get(`${prefix}/dashboard/billing/usage`),
-        get(`${parentPath}/api/status`, { accept: 'application/json' }),
-        get(`${parentPath}/api/usage/token/`),
+      // New-API accounts with a monthly plan expose the real balance only to a
+      // user access token; the relay API key reports an unlimited-token sentinel.
+      if (!provider.accessToken) return null;
+      const authHeaders = new Headers({ accept: 'application/json' });
+      authHeaders.set('authorization', `Bearer ${provider.accessToken}`);
+      if (provider.userId) authHeaders.set('new-api-user', provider.userId);
+      const [self, status] = await Promise.all([
+        get(`${parentPath}/api/user/self`, authHeaders),
+        get(`${parentPath}/api/status`, new Headers({ accept: 'application/json' })),
       ]);
-      const total = balanceNumber(subscription?.hard_limit_usd);
-      const used = balanceNumber(usage?.total_usage);
-      if (total === null || used === null) return null;
-      // One-API/New-API relays report a huge quota as an "unlimited" sentinel.
-      if (total >= 1e7) return null;
-      if (token?.code === true && token.data?.unlimited_quota === true && !token.data.user_quota) return null;
-      const displayType = status?.data?.quota_display_type;
-      const currency = displayType === 'TOKENS' ? 'tokens' : displayType === 'CNY' ? 'CNY' :
-        displayType === 'CUSTOM' ? (status.data.custom_currency_symbol || '') : 'USD';
-      return { amount: total - used / 100, currency };
+      const quota = balanceNumber(self?.data?.quota);
+      if (quota === null || quota >= 1e8) return null;
+      return quotaToAmount(quota, status?.data);
     })(),
-    (async () => {
-      const data = await get(`${prefix}/user/balance`);
-      const balances = (Array.isArray(data?.balance_infos) ? data.balance_infos : [])
-        .filter((item) => /^[A-Z]{3}$/.test(item?.currency) && balanceNumber(item.total_balance) !== null)
-        .map((item) => ({ amount: balanceNumber(item.total_balance), currency: item.currency }));
-      return balances.length ? { ...balances[0], balances } : null;
-    })(),
-    (async () => {
-      const data = await get(`${prefix}/user/info`);
-      const amount = balanceNumber(data?.data?.totalBalance);
-      return amount === null ? null : { amount, currency: 'CNY' };
-    })(),
-    (async () => {
-      // Sub2API gateways (e.g. Hualong) expose the key's wallet through /usage.
-      const data = await get(`${prefix}/usage`);
-      const amount = balanceNumber(data?.balance ?? data?.remaining);
-      if (amount === null) return null;
-      const unit = typeof data?.unit === 'string' && data.unit.trim() ? data.unit.trim().toUpperCase() : 'USD';
-      return { amount, currency: unit };
-    })(),
-  ]));
+    ...(hasApiKey ? prefixes.flatMap((prefix) => [
+      (async () => {
+        const [subscription, usage, status, token] = await Promise.all([
+          get(`${prefix}/dashboard/billing/subscription`),
+          get(`${prefix}/dashboard/billing/usage`),
+          get(`${parentPath}/api/status`, { accept: 'application/json' }),
+          get(`${parentPath}/api/usage/token/`),
+        ]);
+        const total = balanceNumber(subscription?.hard_limit_usd);
+        const used = balanceNumber(usage?.total_usage);
+        if (total === null || used === null) return null;
+        // One-API/New-API relays report a huge quota as an "unlimited" sentinel.
+        if (total >= 1e7) return null;
+        if (token?.code === true && token.data?.unlimited_quota === true && !token.data.user_quota) return null;
+        const displayType = status?.data?.quota_display_type;
+        const currency = displayType === 'TOKENS' ? 'tokens' : displayType === 'CNY' ? 'CNY' :
+          displayType === 'CUSTOM' ? (status.data.custom_currency_symbol || '') : 'USD';
+        return { amount: total - used / 100, currency };
+      })(),
+      (async () => {
+        const data = await get(`${prefix}/user/balance`);
+        const balances = (Array.isArray(data?.balance_infos) ? data.balance_infos : [])
+          .filter((item) => /^[A-Z]{3}$/.test(item?.currency) && balanceNumber(item.total_balance) !== null)
+          .map((item) => ({ amount: balanceNumber(item.total_balance), currency: item.currency }));
+        return balances.length ? { ...balances[0], balances } : null;
+      })(),
+      (async () => {
+        const data = await get(`${prefix}/user/info`);
+        const amount = balanceNumber(data?.data?.totalBalance);
+        return amount === null ? null : { amount, currency: 'CNY' };
+      })(),
+      (async () => {
+        // Sub2API gateways (e.g. Hualong) expose the key's wallet through /usage.
+        const data = await get(`${prefix}/usage`);
+        const amount = balanceNumber(data?.balance ?? data?.remaining);
+        if (amount === null) return null;
+        const unit = typeof data?.unit === 'string' && data.unit.trim() ? data.unit.trim().toUpperCase() : 'USD';
+        return { amount, currency: unit };
+      })(),
+    ]) : []),
+  ]);
   return results.find((result) => result && Number.isFinite(result.amount)) || null;
 }
 
@@ -243,7 +284,7 @@ async function providerBalances(providers, providerIDs, db, { force = false } = 
       (provider.env || []).map((name) => process.env[name]).find(Boolean) || '';
     const configured = { ...provider, apiKey };
     // The cache is local to this service and is invalidated when credentials change.
-    const signature = JSON.stringify([configured.baseURL, apiKey, configured.headers]);
+    const signature = JSON.stringify([configured.baseURL, apiKey, configured.accessToken, configured.userId, configured.headers]);
     let entry = balanceCache.get(id);
     if (!entry || entry.signature !== signature) {
       entry = { signature, checkedAt: 0, value: null, pending: null };
