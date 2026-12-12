@@ -14,7 +14,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { readProviders, providerBalances } = require('./balances');
+const { readProviders, providerBalances, readApiKey } = require('./balances');
 
 const PORT = Number(process.env.OPENCHAMBER_SERVICE_PORT);
 const TOKEN = process.env.OPENCHAMBER_SERVICE_TOKEN || '';
@@ -639,6 +639,19 @@ function parseJson(text) {
   }
 }
 
+function displayBaseURL(value) {
+  try {
+    const url = new URL(value);
+    url.username = '';
+    url.password = '';
+    url.search = '';
+    url.hash = '';
+    return url.toString().replace(/\/$/, '');
+  } catch {
+    return '';
+  }
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     if (!TOKEN || req.headers.authorization !== `Bearer ${TOKEN}`) {
@@ -726,6 +739,72 @@ const server = http.createServer(async (req, res) => {
         ...stats,
         providerNames: Object.fromEntries(Object.entries(providers).filter(([, provider]) => provider.name).map(([id, provider]) => [id, provider.name])),
         providerModels,
+        providerBalances: balances,
+      });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/providers') {
+      const payload = parseJson(await readBody(req));
+      if (!payload || typeof payload !== 'object') {
+        return send(res, 200, { ok: false, error: 'bad-request' });
+      }
+
+      const directory = typeof payload.directory === 'string' ? payload.directory : '';
+      const providers = readProviders(directory);
+      const found = findDatabase(payload.dbPath);
+      let records = [];
+      if (found.path) {
+        const loaded = loadDatabase(found.path);
+        if (!loaded.error) records = loaded.records;
+      }
+
+      const ids = new Set(Object.keys(providers));
+      for (const record of records) {
+        if (record.providerID && record.providerID !== 'unknown') ids.add(record.providerID);
+      }
+      const list = [...ids].sort((a, b) => a.localeCompare(b)).map((id) => {
+        const provider = providers[id] || {};
+        return {
+          id,
+          name: provider.name || '',
+          baseURL: displayBaseURL(provider.baseURL) || '',
+          modelCount: Number(provider.modelCount) || 0,
+          pricedModels: Object.keys(provider.models || {}).length,
+          hasKey: false,
+        };
+      });
+
+      let db = null;
+      try {
+        if (found.path && DatabaseSync) db = new DatabaseSync(found.path, { readOnly: true });
+      } catch {
+        // Credentials can still come from auth.json or environment variables.
+      }
+      let balances = {};
+      try {
+        for (const item of list) {
+          const provider = providers[item.id] || {};
+          const apiKey = provider.apiKey || readApiKey(item.id, db) ||
+            (provider.env || []).map((name) => process.env[name]).find(Boolean) || '';
+          item.hasKey = Boolean(apiKey);
+        }
+        balances = await providerBalances(providers, list.map((item) => item.id), db, {
+          force: payload.refreshBalances === true,
+        });
+      } catch {
+        // Provider metadata stays useful when credentials or a balance query fail.
+      } finally {
+        try {
+          db?.close();
+        } catch {
+          // Balance queries are optional and must not affect provider results.
+        }
+      }
+
+      return send(res, 200, {
+        ok: true,
+        providers: list,
+        providerNames: Object.fromEntries(list.filter((item) => item.name).map((item) => [item.id, item.name])),
         providerBalances: balances,
       });
     }

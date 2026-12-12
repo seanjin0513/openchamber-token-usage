@@ -111,6 +111,7 @@ test('reads model costs from provider configuration', (t) => {
     }),
   );
   const providers = readProviders(directory);
+  assert.equal(providers.example.modelCount, 4);
   assert.deepEqual(providers.example.models.a, { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 0.2 });
   assert.deepEqual(providers.example.models.b, { input: 3, output: 4, cacheRead: 0.3, cacheWrite: 0.4 });
   assert.deepEqual(providers.example.models.free, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });

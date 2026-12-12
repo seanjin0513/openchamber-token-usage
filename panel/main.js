@@ -1794,7 +1794,22 @@ ${GUEST_UI_LOOK_CSS}`;
       tagline: "\u672C\u5730\u7EDF\u8BA1 \xB7 \u624B\u52A8\u5B9A\u4EF7",
       refresh: "\u5237\u65B0",
       tabOverview: "\u6982\u89C8",
+      tabProviders: "\u63D0\u4F9B\u5546",
       tabPrices: "\u4EF7\u683C",
+      providerTitle: "\u6240\u6709\u63D0\u4F9B\u5546",
+      providerHint: "\u4EE5\u4E0B\u5217\u8868\u6765\u81EA OpenCode \u7684\u63D0\u4F9B\u5546\u914D\u7F6E\uFF0C\u4F59\u989D\u9010\u4E2A\u67E5\u8BE2\uFF0C\u4E0D\u53D7\u5F53\u524D\u4F1A\u8BDD\u9650\u5236\u3002",
+      providerRefresh: "\u5237\u65B0\u4F59\u989D",
+      providerLoading: "\u6B63\u5728\u67E5\u8BE2\u63D0\u4F9B\u5546\u4F59\u989D\u2026",
+      providerEmpty: "\u6CA1\u6709\u627E\u5230\u63D0\u4F9B\u5546\u914D\u7F6E",
+      providerNoBase: "\u672A\u914D\u7F6E\u63A5\u53E3\u5730\u5740",
+      providerNoKey: "\u672A\u914D\u7F6E\u5BC6\u94A5",
+      providerNoBalance: "\u4E0D\u53EF\u67E5\u8BE2",
+      providerNone: "\u672A\u8BBE\u7F6E",
+      providerModels: (count) => `${count} \u4E2A\u6A21\u578B`,
+      providerUsage: "\u7D2F\u8BA1",
+      providerNoUsage: "\u6682\u65E0\u8C03\u7528\u8BB0\u5F55",
+      providerUpdated: (time) => `\u67E5\u8BE2\u4E8E ${time}`,
+      providerError: "\u8BFB\u53D6\u63D0\u4F9B\u5546\u5931\u8D25",
       balance: "\u4F59\u989D",
       balanceEmpty: "\u5F53\u524D\u4F1A\u8BDD\u6682\u65E0\u63D0\u4F9B\u5546",
       balanceProviders: "\u5404\u63D0\u4F9B\u5546\u4F59\u989D",
@@ -1881,7 +1896,22 @@ ${GUEST_UI_LOOK_CSS}`;
       tagline: "Local stats \xB7 your own prices",
       refresh: "Refresh",
       tabOverview: "Overview",
+      tabProviders: "Providers",
       tabPrices: "Prices",
+      providerTitle: "All providers",
+      providerHint: "Every provider in the OpenCode configuration, with each balance queried independently of this session.",
+      providerRefresh: "Refresh balances",
+      providerLoading: "Querying provider balances\u2026",
+      providerEmpty: "No provider configuration found",
+      providerNoBase: "No base URL",
+      providerNoKey: "No API key",
+      providerNoBalance: "Not queryable",
+      providerNone: "Not set",
+      providerModels: (count) => `${count} model${count === 1 ? "" : "s"}`,
+      providerUsage: "All time",
+      providerNoUsage: "No calls yet",
+      providerUpdated: (time) => `Checked ${time}`,
+      providerError: "Could not read providers",
       balance: "Balance",
       balanceEmpty: "No provider in this session",
       balanceProviders: "Provider balances",
@@ -1977,6 +2007,7 @@ ${GUEST_UI_LOOK_CSS}`;
 
   <div class="tabs" role="tablist">
     <button class="tab" id="tab-overview" data-tab="overview" type="button" role="tab" aria-controls="view-overview" aria-selected="true" data-copy="tabOverview"></button>
+    <button class="tab" id="tab-providers" data-tab="providers" type="button" role="tab" aria-controls="view-providers" aria-selected="false" tabindex="-1" data-copy="tabProviders"></button>
     <button class="tab" id="tab-prices" data-tab="prices" type="button" role="tab" aria-controls="view-prices" aria-selected="false" tabindex="-1" data-copy="tabPrices"></button>
   </div>
 
@@ -2038,6 +2069,19 @@ ${GUEST_UI_LOOK_CSS}`;
     </footer>
   </section>
 
+  <section id="view-providers" role="tabpanel" aria-labelledby="tab-providers" tabindex="0" hidden>
+    <div class="card provider-head">
+      <div class="section-head">
+        <span data-copy="providerTitle"></span>
+        <span class="hint" id="providers-updated"></span>
+      </div>
+      <p class="hint" data-copy="providerHint"></p>
+      <button class="ghost small" id="providers-refresh" type="button" data-copy="providerRefresh"></button>
+    </div>
+    <div class="provider-list" id="provider-list"></div>
+    <div class="provider-empty" id="provider-empty" hidden></div>
+  </section>
+
   <section id="view-prices" role="tabpanel" aria-labelledby="tab-prices" tabindex="0" hidden>
     <div class="card price-head">
       <label class="field">
@@ -2085,6 +2129,11 @@ ${GUEST_UI_LOOK_CSS}`;
     directory: null,
     data: null,
     providerBalances: {},
+    providerNames: {},
+    providers: null,
+    providersLoading: false,
+    providersError: null,
+    providersUpdatedAt: 0,
     error: null,
     loading: true,
     refreshing: false,
@@ -2311,7 +2360,12 @@ ${error.tried.join("\n")}`;
     $("app").innerHTML = APP_HTML;
     refs.refresh = $("refresh");
     refs.tabOverview = $("tab-overview");
+    refs.tabProviders = $("tab-providers");
     refs.tabPrices = $("tab-prices");
+    refs.providersList = $("provider-list");
+    refs.providersEmpty = $("provider-empty");
+    refs.providersUpdated = $("providers-updated");
+    refs.providersRefresh = $("providers-refresh");
     refs.notice = $("notice");
     refs.noticeTitle = $("notice-title");
     refs.noticeBody = $("notice-body");
@@ -2343,16 +2397,23 @@ ${error.tried.join("\n")}`;
     refs.dbPath = $("db-path");
     refs.unpricedHint = $("unpriced-hint");
     refs.addDefault = $("add-default");
-    refs.refresh.addEventListener("click", () => void refresh());
+    refs.refresh.addEventListener("click", () => {
+      if (state.tab === "providers") void loadProviders({ force: true });
+      else void refresh();
+    });
     refs.addDefault.addEventListener("click", () => addRule("*", true));
     refs.tabOverview.addEventListener("click", () => switchTab("overview"));
+    refs.tabProviders.addEventListener("click", () => switchTab("providers"));
     refs.tabPrices.addEventListener("click", () => switchTab("prices"));
+    refs.providersRefresh.addEventListener("click", () => void loadProviders({ force: true }));
     document.querySelector(".tabs").addEventListener("keydown", (event) => {
       if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
       event.preventDefault();
-      const tab = event.key === "Home" ? "overview" : event.key === "End" ? "prices" : state.tab === "overview" ? "prices" : "overview";
-      switchTab(tab);
-      (tab === "overview" ? refs.tabOverview : refs.tabPrices).focus();
+      const order = ["overview", "providers", "prices"];
+      const current = Math.max(0, order.indexOf(state.tab));
+      const next = event.key === "Home" ? "overview" : event.key === "End" ? "prices" : order[(current + (event.key === "ArrowLeft" ? order.length - 1 : 1)) % order.length];
+      switchTab(next);
+      tabButton(next).focus();
     });
     refs.balanceEdit.addEventListener("click", () => openBalance());
     refs.balanceForm.addEventListener("submit", (event) => {
@@ -2402,17 +2463,26 @@ ${error.tried.join("\n")}`;
     applyCopy();
     renderAll();
   }
+  function tabButton(tab) {
+    if (tab === "providers") return refs.tabProviders;
+    if (tab === "prices") return refs.tabPrices;
+    return refs.tabOverview;
+  }
   function switchTab(tab) {
     state.tab = tab;
-    const overview = tab !== "prices";
-    $("view-overview").hidden = !overview;
-    $("view-prices").hidden = overview;
-    refs.tabOverview.setAttribute("aria-selected", overview ? "true" : "false");
-    refs.tabPrices.setAttribute("aria-selected", overview ? "false" : "true");
-    refs.tabOverview.tabIndex = overview ? 0 : -1;
-    refs.tabPrices.tabIndex = overview ? -1 : 0;
-    if (overview) renderStats();
-    else renderPrices();
+    for (const name of ["overview", "providers", "prices"]) {
+      const view = $(`view-${name}`);
+      const button2 = tabButton(name);
+      const active2 = name === tab;
+      if (view) view.hidden = !active2;
+      button2.setAttribute("aria-selected", active2 ? "true" : "false");
+      button2.tabIndex = active2 ? 0 : -1;
+    }
+    if (tab === "prices") renderPrices();
+    else if (tab === "providers") {
+      renderProviders();
+      if (!state.providers && !state.providersLoading) void loadProviders();
+    } else renderStats();
   }
   function applyCopy() {
     const copy = t();
@@ -2436,6 +2506,7 @@ ${error.tried.join("\n")}`;
     renderHistory();
     renderModelsToggle();
     if (state.tab === "prices") renderPrices();
+    else if (state.tab === "providers") renderProviders();
     else renderStats();
     if (refs.currency) refs.currency.value = state.settings.currency;
     if (refs.dbPath && document.activeElement !== refs.dbPath) {
@@ -2481,6 +2552,7 @@ ${error.tried.join("\n")}`;
         state.data = null;
       } else {
         state.data = data;
+        state.providerNames = { ...state.providerNames, ...data.providerNames || {} };
         syncProviderRules();
         for (const [provider, balance] of Object.entries(data.providerBalances || {})) {
           state.providerBalances[provider] = balance;
@@ -2497,6 +2569,7 @@ ${error.tried.join("\n")}`;
       refs.refresh?.classList.remove("busy");
       renderStats();
       renderNotice();
+      if (state.tab === "providers") renderProviders();
       if (state.tab === "prices") {
         const unpriced = state.data?.unpriced || [];
         if (refs.unpricedHint) {
@@ -2514,6 +2587,41 @@ ${error.tried.join("\n")}`;
   function scheduleRefresh() {
     clearTimeout(statsTimer);
     statsTimer = setTimeout(() => void refresh({ quiet: true }), 700);
+  }
+  async function loadProviders({ force = false } = {}) {
+    if (state.providersLoading) return;
+    state.providersLoading = true;
+    state.providersError = null;
+    refs.refresh?.classList.add("busy");
+    renderProviders();
+    try {
+      const response = await host.serviceRequest({
+        method: "POST",
+        path: "/providers",
+        body: JSON.stringify({
+          directory: state.directory,
+          dbPath: state.settings.dbPath || "",
+          refreshBalances: force,
+          now: Date.now()
+        })
+      });
+      if (!response || response.status !== 200) throw new Error(`HTTP ${response?.status ?? "?"}`);
+      const data = JSON.parse(response.body);
+      if (!data || data.ok !== true) throw new Error(data?.error || "ERROR");
+      state.providers = Array.isArray(data.providers) ? data.providers : [];
+      state.providerNames = { ...state.providerNames, ...data.providerNames || {} };
+      for (const [provider, balance] of Object.entries(data.providerBalances || {})) {
+        state.providerBalances[provider] = balance;
+      }
+      state.providersUpdatedAt = Date.now();
+    } catch (error) {
+      state.providersError = errorText2(error);
+    } finally {
+      state.providersLoading = false;
+      refs.refresh?.classList.remove("busy");
+      renderProviders();
+      renderBalance();
+    }
   }
   function renderNotice() {
     if (!refs.notice) return;
@@ -2534,7 +2642,7 @@ ${error.tried.join("\n")}`;
   };
   function providerName(provider) {
     if (provider === "*") return t().genericProvider;
-    const configured = state.data?.providerNames?.[provider];
+    const configured = state.providerNames?.[provider] || state.data?.providerNames?.[provider];
     if (typeof configured === "string" && configured.trim()) return configured.trim();
     if (KNOWN_PROVIDERS[provider]) return KNOWN_PROVIDERS[provider];
     return String(provider || "").split(/[-_]/).filter(Boolean).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
@@ -2634,6 +2742,100 @@ ${error.tried.join("\n")}`;
     }
     return status;
   }
+  function providerLabel(provider) {
+    const name = providerName(provider.id);
+    return name && name !== provider.id ? name : provider.id;
+  }
+  function providerHost(baseURL) {
+    try {
+      const url = new URL(baseURL);
+      return `${url.host}${url.pathname.replace(/\/+$/, "")}`;
+    } catch {
+      return "";
+    }
+  }
+  function providerUsage(providerID) {
+    const lifetime = state.data?.lifetime?.providers;
+    if (!Array.isArray(lifetime)) return null;
+    const found = lifetime.find((item) => item.providerID === providerID);
+    if (!found) return null;
+    return `${formatTokens(found.tokens || 0)} tokens \xB7 ${money(found.cost || 0)}`;
+  }
+  function providerBalance(provider) {
+    const automatic = autoBalance(provider.id);
+    if (automatic) {
+      const values = automatic.balances || [automatic];
+      return {
+        text: values.map((item) => money(item.amount, item.currency)).join("\n"),
+        negative: values.some((item) => item.amount < 0),
+        status: automatic.status === "stale" ? t().balanceStale : t().balanceAuto,
+        tone: automatic.status,
+        time: automatic.updatedAt
+      };
+    }
+    const manual = state.settings.balances?.[provider.id];
+    if (Number.isFinite(manual)) {
+      const baseline = state.settings.balanceBaselines?.[provider.id];
+      const spentSince = Number.isFinite(baseline) ? Math.max(0, providerSpent(provider.id) - baseline) : 0;
+      const remaining = manual - spentSince;
+      return { text: money(remaining), negative: remaining < 0, status: t().balanceManual, tone: "", time: 0 };
+    }
+    return {
+      text: t().providerNone,
+      muted: true,
+      status: !provider.baseURL ? t().providerNoBase : provider.hasKey === false ? t().providerNoKey : t().providerNoBalance,
+      tone: "",
+      time: 0
+    };
+  }
+  function renderProviders() {
+    if (!refs.providersList) return;
+    refs.providersRefresh.disabled = state.providersLoading;
+    refs.refresh.disabled = state.refreshing || state.providersLoading;
+    refs.providersUpdated.textContent = state.providersLoading ? t().providerLoading : state.providersError ? `${t().providerError}: ${state.providersError}` : state.providersUpdatedAt > 0 ? t().providerUpdated(formatDateTime(state.providersUpdatedAt)) : "";
+    refs.providersList.innerHTML = "";
+    const providers = state.providers || [];
+    refs.providersEmpty.hidden = providers.length > 0;
+    if (!providers.length) {
+      refs.providersEmpty.textContent = state.providersError ? `${t().providerError}: ${state.providersError}` : state.providersLoading ? t().providerLoading : t().providerEmpty;
+    }
+    for (const provider of providers) {
+      const card = el2("article", "provider-card card");
+      const top = el2("div", "provider-top");
+      const info = el2("div", "provider-info");
+      const title = el2("div", "provider-title");
+      title.append(el2("span", "name", providerLabel(provider)));
+      if (provider.id !== providerLabel(provider)) title.append(el2("span", "provider-id", provider.id));
+      info.append(title);
+      const meta = [];
+      if (provider.baseURL) meta.push(providerHost(provider.baseURL) || provider.baseURL);
+      else meta.push(t().providerNoBase);
+      if (provider.modelCount > 0) meta.push(t().providerModels(provider.modelCount));
+      info.append(el2("div", "provider-meta", meta.join(" \xB7 ")));
+      top.append(info);
+      const balance = providerBalance(provider);
+      const value = el2("span", "value", balance.text);
+      if (balance.muted) value.classList.add("muted");
+      if (balance.negative) value.classList.add("negative");
+      top.append(value);
+      card.append(top);
+      const sub = el2("div", "provider-sub");
+      const status = el2("span", "balance-status");
+      if (balance.tone) status.dataset.status = balance.tone;
+      status.append(el2("span", "", balance.status));
+      if (balance.time > 0) {
+        const time = el2("time", "", formatDateTime(balance.time));
+        time.dateTime = new Date(balance.time).toISOString();
+        status.append(time);
+      }
+      sub.append(status);
+      const usage = providerUsage(provider.id);
+      if (usage) sub.append(el2("span", "provider-usage", `${t().providerUsage} \xB7 ${usage}`));
+      else sub.append(el2("span", "provider-usage muted", t().providerNoUsage));
+      card.append(sub);
+      refs.providersList.append(card);
+    }
+  }
   function syncBalanceFields() {
     let focusDisabled = false;
     for (const input of refs.balanceFields.querySelectorAll("input[data-provider]")) {
@@ -2728,7 +2930,7 @@ ${error.tried.join("\n")}`;
   }
   function renderStats() {
     if (!state.mounted) return;
-    refs.refresh.disabled = state.refreshing;
+    refs.refresh.disabled = state.refreshing || state.providersLoading;
     refs.refresh.setAttribute("aria-busy", String(state.refreshing));
     ensureBalanceBaselines();
     renderBalance();
@@ -3341,7 +3543,11 @@ ${error.tried.join("\n")}`;
     await refresh();
     if (refreshTimer) clearInterval(refreshTimer);
     refreshTimer = setInterval(() => {
-      if (document.visibilityState === "hidden" || state.refreshing) return;
+      if (document.visibilityState === "hidden") return;
+      if (state.tab === "providers" && !state.providersLoading && Date.now() - state.providersUpdatedAt > 6e4) {
+        void loadProviders();
+      }
+      if (state.refreshing) return;
       if (Date.now() - state.updatedAt < 2e4) return;
       void refresh({ quiet: true });
     }, 2e4);

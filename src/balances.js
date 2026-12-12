@@ -88,6 +88,7 @@ function readProviders(directory) {
         };
       }
       next.models = models;
+      if (raw.models && typeof raw.models === 'object') next.modelCount = Object.keys(raw.models).length;
       providers[id] = next;
     }
   }
@@ -268,4 +269,4 @@ async function providerBalances(providers, providerIDs, db, { force = false } = 
   return Object.fromEntries(results);
 }
 
-module.exports = { readProviders, providerBalances };
+module.exports = { readProviders, providerBalances, readApiKey };

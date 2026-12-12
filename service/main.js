@@ -92,6 +92,7 @@ var require_balances = __commonJS({
             };
           }
           next.models = models;
+          if (raw.models && typeof raw.models === "object") next.modelCount = Object.keys(raw.models).length;
           providers[id] = next;
         }
       }
@@ -109,7 +110,7 @@ var require_balances = __commonJS({
       }
       return providers;
     }
-    function readApiKey(providerID, db) {
+    function readApiKey2(providerID, db) {
       try {
         const row = db?.prepare(
           "SELECT value FROM credential WHERE integration_id = ? AND active = 1 ORDER BY time_updated DESC LIMIT 1"
@@ -224,7 +225,7 @@ var require_balances = __commonJS({
       const results = await Promise.all([...new Set(providerIDs)].map(async (id) => {
         const provider = providers[id];
         if (!provider?.baseURL) return [id, { status: "unavailable" }];
-        const apiKey = provider.apiKey || readApiKey(id, db) || (provider.env || []).map((name) => process.env[name]).find(Boolean) || "";
+        const apiKey = provider.apiKey || readApiKey2(id, db) || (provider.env || []).map((name) => process.env[name]).find(Boolean) || "";
         const configured = { ...provider, apiKey };
         const signature = JSON.stringify([configured.baseURL, apiKey, configured.headers]);
         let entry = balanceCache.get(id);
@@ -252,7 +253,7 @@ var require_balances = __commonJS({
       }));
       return Object.fromEntries(results);
     }
-    module2.exports = { readProviders: readProviders2, providerBalances: providerBalances2 };
+    module2.exports = { readProviders: readProviders2, providerBalances: providerBalances2, readApiKey: readApiKey2 };
   }
 });
 
@@ -261,7 +262,7 @@ var http = require("node:http");
 var fs = require("node:fs");
 var os = require("node:os");
 var path = require("node:path");
-var { readProviders, providerBalances } = require_balances();
+var { readProviders, providerBalances, readApiKey } = require_balances();
 var PORT = Number(process.env.OPENCHAMBER_SERVICE_PORT);
 var TOKEN = process.env.OPENCHAMBER_SERVICE_TOKEN || "";
 var MAX_BODY_BYTES = 512 * 1024;
@@ -790,6 +791,18 @@ function parseJson(text) {
     return null;
   }
 }
+function displayBaseURL(value) {
+  try {
+    const url = new URL(value);
+    url.username = "";
+    url.password = "";
+    url.search = "";
+    url.hash = "";
+    return url.toString().replace(/\/$/, "");
+  } catch {
+    return "";
+  }
+}
 var server = http.createServer(async (req, res) => {
   try {
     if (!TOKEN || req.headers.authorization !== `Bearer ${TOKEN}`) {
@@ -864,6 +877,63 @@ var server = http.createServer(async (req, res) => {
         ...stats,
         providerNames: Object.fromEntries(Object.entries(providers).filter(([, provider]) => provider.name).map(([id, provider]) => [id, provider.name])),
         providerModels,
+        providerBalances: balances
+      });
+    }
+    if (req.method === "POST" && url.pathname === "/providers") {
+      const payload = parseJson(await readBody(req));
+      if (!payload || typeof payload !== "object") {
+        return send(res, 200, { ok: false, error: "bad-request" });
+      }
+      const directory = typeof payload.directory === "string" ? payload.directory : "";
+      const providers = readProviders(directory);
+      const found = findDatabase(payload.dbPath);
+      let records = [];
+      if (found.path) {
+        const loaded = loadDatabase(found.path);
+        if (!loaded.error) records = loaded.records;
+      }
+      const ids = new Set(Object.keys(providers));
+      for (const record of records) {
+        if (record.providerID && record.providerID !== "unknown") ids.add(record.providerID);
+      }
+      const list = [...ids].sort((a, b) => a.localeCompare(b)).map((id) => {
+        const provider = providers[id] || {};
+        return {
+          id,
+          name: provider.name || "",
+          baseURL: displayBaseURL(provider.baseURL) || "",
+          modelCount: Number(provider.modelCount) || 0,
+          pricedModels: Object.keys(provider.models || {}).length,
+          hasKey: false
+        };
+      });
+      let db = null;
+      try {
+        if (found.path && DatabaseSync) db = new DatabaseSync(found.path, { readOnly: true });
+      } catch {
+      }
+      let balances = {};
+      try {
+        for (const item of list) {
+          const provider = providers[item.id] || {};
+          const apiKey = provider.apiKey || readApiKey(item.id, db) || (provider.env || []).map((name) => process.env[name]).find(Boolean) || "";
+          item.hasKey = Boolean(apiKey);
+        }
+        balances = await providerBalances(providers, list.map((item) => item.id), db, {
+          force: payload.refreshBalances === true
+        });
+      } catch {
+      } finally {
+        try {
+          db?.close();
+        } catch {
+        }
+      }
+      return send(res, 200, {
+        ok: true,
+        providers: list,
+        providerNames: Object.fromEntries(list.filter((item) => item.name).map((item) => [item.id, item.name])),
         providerBalances: balances
       });
     }
