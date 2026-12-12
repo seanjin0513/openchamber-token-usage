@@ -176,8 +176,9 @@ function quotaToAmount(quota, status) {
   const displayType = status?.quota_display_type;
   if (displayType === 'TOKENS') return { amount: quota, currency: 'tokens' };
   if (displayType === 'CNY') {
-    const price = balanceNumber(status?.price) ?? 1;
-    return { amount: (quota / perUnit) * price, currency: 'CNY' };
+    // New-API displays CNY with usd_exchange_rate; price is the top-up rate.
+    const rate = balanceNumber(status?.usd_exchange_rate) ?? balanceNumber(status?.price) ?? 1;
+    return { amount: (quota / perUnit) * rate, currency: 'CNY' };
   }
   if (displayType === 'CUSTOM') {
     const rate = balanceNumber(status?.custom_currency_exchange_rate) ?? 1;

@@ -125,7 +125,12 @@ test('reads a monthly account balance through a New-API user access token', asyn
     res.setHeader('content-type', 'application/json');
     if (req.url === '/api/status') {
       return res.end(JSON.stringify({
-        data: { quota_display_type: 'CNY', quota_per_unit: 500000, price: 7.3 },
+        data: {
+          quota_display_type: 'CNY',
+          quota_per_unit: 500000,
+          price: 7.3,
+          usd_exchange_rate: 6.75,
+        },
       }));
     }
     if (req.url === '/api/user/self') {
@@ -133,7 +138,7 @@ test('reads a monthly account balance through a New-API user access token', asyn
         res.statusCode = 401;
         return res.end('{}');
       }
-      return res.end(JSON.stringify({ success: true, data: { quota: 13698630, used_quota: 1 } }));
+      return res.end(JSON.stringify({ success: true, data: { quota: 13500000, used_quota: 1 } }));
     }
     res.statusCode = 404;
     return res.end('{}');
@@ -155,5 +160,5 @@ test('reads a monthly account balance through a New-API user access token', asyn
   const result = await providerBalances(providers, ['cnit'], null);
   assert.equal(result.cnit.status, 'ok');
   assert.equal(result.cnit.currency, 'CNY');
-  assert.ok(Math.abs(result.cnit.amount - 200) < 0.001);
+  assert.ok(Math.abs(result.cnit.amount - 182.25) < 0.001);
 });
