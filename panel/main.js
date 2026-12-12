@@ -3139,6 +3139,16 @@ ${error.tried.join("\n")}`;
     const models = state.data?.providerModels;
     if (!models || typeof models !== "object") return;
     let changed = false;
+    for (const model of state.data?.models || []) {
+      if (!model?.key || !models[model.key]) continue;
+      if (state.settings.rules.some((rule) => rule.key === model.key)) continue;
+      const match = matchRuleFor(model.key, state.settings.rules);
+      if (match.exact || match.rule && match.rule.key !== "*") continue;
+      const prices = providerPrice(model.key);
+      if (!prices) continue;
+      state.settings.rules.push({ key: model.key, ...prices, source: "provider" });
+      changed = true;
+    }
     for (const rule of state.settings.rules) {
       if (rule.key === "*") continue;
       const prices = models[rule.key];
